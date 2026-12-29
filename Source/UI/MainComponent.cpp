@@ -1,4 +1,5 @@
 #include "UI/MainComponent.h"
+#include "Common/PedalLog.h"
 
 #include <cmath>
 #include <functional>
@@ -111,6 +112,7 @@ void ChainList::paint (juce::Graphics& g)
 MainComponent::MainComponent (AudioEngine& engineToUse)
     : engine (engineToUse)
 {
+    PEDAL_LOG ("MainComponent ctor entered");
     setOpaque (true);
 
     /*  The order here is the order that matters:
@@ -142,7 +144,10 @@ MainComponent::MainComponent (AudioEngine& engineToUse)
     engine.setStoredLanguage (static_cast<int> (settings.language));
     engine.setDevicesChosenFrom (settings.devicesChosen);
 
+    PEDAL_LOG ("MainComponent: settings loaded, applyAndStart...");
     problemText = engine.applyAndStart (settings);
+    PEDAL_LOG ("MainComponent: applyAndStart done, problems=%s",
+               problemText.isEmpty() ? "(none)" : problemText.toRawUTF8());
 
     buildGlobalControls();
     buildChainArea();
@@ -172,6 +177,7 @@ MainComponent::MainComponent (AudioEngine& engineToUse)
         showDeviceChooser();
 
     updateStatusText();
+    PEDAL_LOG ("MainComponent constructed");
     startTimer (uiRefreshMs);
 
     // A global listener, because the release that ends a card drag can land on
@@ -297,6 +303,14 @@ void MainComponent::buildGlobalControls()
     addAndMakeVisible (*virtualMeter);
     addAndMakeVisible (*devicesButton);
 
+   #if JUCE_ANDROID
+    // No virtual cable and no mode switch on Android: the duplex path is the
+    // only topology, so these controls would be decoration that lies.
+    virtualFlag->setVisible (false);
+    directFlag->setVisible (false);
+    virtualMeter->setVisible (false);
+   #endif
+
     /*  The chooser is a child that covers the whole window when it is up, so it is
         created and wired here and merely hidden; building it lazily would mean
         enumerating devices from inside a paint cycle. addChildComponent rather
@@ -369,8 +383,16 @@ void MainComponent::buildChainArea()
 {
     viewport = std::make_unique<juce::Viewport>();
     viewport->setScrollBarsShown (true, false);
+   #if JUCE_ANDROID
+    // Touch: drag anywhere on the card column background to scroll; knobs and
+    // card headers still own their own drags. A fatter scrollbar is a target
+    // a finger can actually hit.
+    viewport->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
+    viewport->setScrollBarThickness (18);
+   #else
     viewport->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
     viewport->setScrollBarThickness (10);
+   #endif
 
     // The viewport deletes its content, so the raw pointer below is only ever an
     // observer: ownership stays on the other side of setViewedComponent().
@@ -918,7 +940,9 @@ void MainComponent::updateStatusText()
         if (engine.getLatencyCompensationSaturated())
             direct += tr (" (dry compensation at its limit)");
 
+       #if ! JUCE_ANDROID
         direct += trf ("   virtual +%1", ms (engine.getVirtualLatencyMs()));
+       #endif
 
         statusLines.add (direct);
     }
@@ -1146,10 +1170,14 @@ void MainComponent::resized()
 
     monitorFlag->setBounds (x, row2Y, flagWidth, flagHeight);
     x += flagWidth + 8;
+   #if ! JUCE_ANDROID
     virtualFlag->setBounds (x, row2Y, flagWidth, flagHeight);
     x += flagWidth + 8;
     directFlag->setBounds (x, row2Y, flagWidth, flagHeight);
     x += flagWidth + 12;
+   #else
+    x += 4;
+   #endif
 
     dryWetKnob->setBounds     (x, row2Y - 5, knobWidth, rowTwoHeight + 10);
     x += knobWidth + 4;
@@ -1160,8 +1188,12 @@ void MainComponent::resized()
 
     physicalMeter->setBounds (x, row2Y + 5, meterWidth, meterHeight);
     x += meterWidth + 8;
+   #if ! JUCE_ANDROID
     virtualMeter->setBounds  (x, row2Y + 5, meterWidth, meterHeight);
     x += meterWidth + 12;
+   #else
+    x += 4;
+   #endif
 
     addBox->setBounds (x, row2Y + 6, addBoxWidth, comboHeight);
 

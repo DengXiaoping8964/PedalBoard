@@ -94,6 +94,10 @@ DeviceChooserPanel::DeviceChooserPanel (AudioEngine& engineToUse)
     };
     addAndMakeVisible (*virtualFlag);
 
+   #if JUCE_ANDROID
+    virtualFlag->setVisible (false);
+   #endif
+
     rescanButton = std::make_unique<SmallTextButton> (tr ("Rescan"));
     rescanButton->onClick = [this]
     {
@@ -379,6 +383,13 @@ void DeviceChooserPanel::refreshCableStatus()
     /*  Colour is decided from the router's own availability, not by reading the
         status sentence back: the sentence is translated, so "not detected" stops
         being a test once the interface is not in English. */
+   #if JUCE_ANDROID
+    cableMissing = false;
+    cableGuidance = VBCableRouter::getInstallationGuidance();
+    summaryLine = engine.getSettingsSummary();
+    return;
+   #endif
+
     cableMissing = status.availability == VBCableRouter::Availability::notInstalled
                    || status.availability == VBCableRouter::Availability::unknown;
 

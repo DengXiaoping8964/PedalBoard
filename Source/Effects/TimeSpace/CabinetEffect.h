@@ -192,7 +192,7 @@ public:
         if (index < 0 || index >= numBuiltInIRs)
             return;
 
-        externalFile = {};
+        externalFile = juce::File();
         externalError.clear();
         selectedResponse.store (index, std::memory_order_relaxed);
         selected = index;

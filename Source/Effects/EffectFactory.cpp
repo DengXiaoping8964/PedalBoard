@@ -33,7 +33,9 @@ EffectFactory::EffectFactory (const EffectContext& context)
     slot[looper]         = std::make_unique<LooperEffect>();
     slot[solidBody]      = std::make_unique<SolidBodyEffect>();
     slot[customChain]    = std::make_unique<CustomChainEffect>();
+#if ! JUCE_ANDROID
     slot[pluginHost]     = std::make_unique<PluginHostEffect>();
+#endif
 }
 
 const std::vector<EffectMetadata>& EffectFactory::metadata()
@@ -63,7 +65,9 @@ const std::vector<EffectMetadata>& EffectFactory::metadata()
         { looper,         "Looper",            "Special",    "30 s tape, overdub, one undo level, allocated once at startup." },
         { solidBody,      "Acoustic to Electric", "Conversion", "Kills body resonance and piezo quack, adds even-order harmonics and squash." },
         { customChain,    "Custom Chain",      "Custom",     "Eight knobs across drive, tone, chorus, delay and reverb in one pedal." },
+#if ! JUCE_ANDROID
         { pluginHost,     "Plugin Host",       "Custom",     "Hosts one VST3 effect; eight macros plus the plugin's own editor." },
+#endif
     };
 
     return table;

@@ -300,6 +300,12 @@ language: Chinese (Simplified)
 "PedalBoard - guitar chain, monitor and virtual cable output" = "PedalBoard — 吉他效果链、监听与虚拟声卡输出"
 "Load impulse response" = "载入冲激响应"
 "the previous device could not be restored" = "无法恢复之前的设备"
+
+// ---- Android ----------------------------------------------------------------
+"Android: monitor output only (no virtual cable on this platform)" = "安卓：仅监听输出（本平台没有虚拟声卡）"
+"Virtual cable output is a Windows-only feature (VB-CABLE). On Android the processed signal goes to the monitor output." = "虚拟声卡输出是 Windows 专属功能（VB-CABLE）。在安卓上，处理后的信号走监听输出。"
+"Android audio system: %1" = "安卓音频系统：%1"
+"No Android audio device could be opened. Check the microphone permission and any USB audio interface." = "无法打开安卓音频设备。请检查麦克风权限和 USB 声卡连接。"
 )ZH";
 
 /** Probed, not assumed: asking for a typeface that is not installed does not
@@ -307,7 +313,8 @@ language: Chinese (Simplified)
     is whether the name that comes back is the one that went in. */
 juce::String probeChineseFamily()
 {
-    for (auto* candidate : { "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "DengXian" })
+    for (auto* candidate : { "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "DengXian",
+                             "Noto Sans CJK SC", "Noto Sans SC", "Roboto" })
     {
         auto typeface = juce::Typeface::createSystemTypefaceFor (
             juce::Font (juce::FontOptions (candidate, 14.0f, juce::Font::plain)));

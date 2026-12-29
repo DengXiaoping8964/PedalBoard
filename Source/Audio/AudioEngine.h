@@ -382,6 +382,12 @@ public:
         anything that failed so the UI can show it instead of guessing. */
     juce::String applyAndStart (const Settings& settings);
 
+    /** Android: close and reopen the duplex device. Used when RECORD_AUDIO
+        is granted after the UI already came up without it (the permission
+        callback is not guaranteed to fire promptly on every ROM, HarmonyOS
+        included, so startup no longer blocks on it). No-op elsewhere. */
+    juce::String restartAndroidAudio();
+
 private:
     //==============================================================================
     //  Audio thread: the physical output device clocks everything
@@ -414,6 +420,17 @@ private:
         lowest latency down, picks a small block, and returns a reason when no
         type can open both endpoints together. Message thread only. */
     juce::String openDirectDevice();
+    /** Android: one Oboe duplex device carries input and output together, so
+        initialise() and the device setters all funnel through these two. */
+    juce::String initialiseAndroid (const juce::String& preferredInputType,
+                                    const juce::String& preferredInputDevice,
+                                    const juce::String& preferredOutputType,
+                                    const juce::String& preferredOutputDevice,
+                                    double preferredSampleRate,
+                                    int preferredBufferSize);
+    juce::String reopenAndroidDuplex (const juce::String& typeName,
+                                      const juce::String& inputName,
+                                      const juce::String& outputName);
     /** Reopens the normal input and monitor managers with the remembered names
         after direct mode closes them. Message thread only. */
     juce::String restoreNormalDevices();

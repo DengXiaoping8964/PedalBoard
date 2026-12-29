@@ -4,6 +4,8 @@
 
 #include "Audio/AudioEngine.h"
 #include "Common/PedalConfig.h"
+#include "Common/CrashLog.h"
+#include "Common/PedalLog.h"
 #include "UI/DarkLookAndFeel.h"
 #include "UI/MainComponent.h"
 
@@ -47,7 +49,11 @@ public:
         // A native title bar: the window frame is not where any of this app's
         // value is, and asking JUCE to draw it would mean reimplementing snap,
         // shadow and DPI behaviour that already works.
+       #if JUCE_ANDROID
+        setUsingNativeTitleBar (false);
+       #else
         setUsingNativeTitleBar (true);
+       #endif
 
         setContentOwned (new MainComponent (engine), true);
 
@@ -84,13 +90,24 @@ public:
             requestedY      = usable.getY() + topMargin;
         }
 
+       #if JUCE_ANDROID
+        // Full-screen landscape surface; the manifest locks the orientation.
+        setResizable (false, false);
+        if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            setBounds (display->logicalBounds.toNearestInt());
+        else
+            setSize (minWindowWidth, minWindowHeight);
+       #else
         setResizable (true, false);
         setResizeLimits (minWindowWidth, minWindowHeight, 2400, 2000);
+       #endif
 
+       #if ! JUCE_ANDROID
         if (requestedX >= 0 && requestedY >= 0)
             setBounds (requestedX, requestedY, requestedWidth, requestedHeight);
         else
             centreWithSize (requestedWidth, requestedHeight);   // no display reported
+       #endif
 
         setVisible (true);
     }
@@ -127,12 +144,81 @@ public:
 
     void initialise (const juce::String&) override
     {
+       #if JUCE_ANDROID
+        pedal::installCrashLog ("PedalBoard");
+       #endif
+        PEDAL_LOG ("initialise() entered");
         // Installed before anything is built, so every widget - including the
         // custom ones that read the palette statically - starts dark.
         juce::LookAndFeel::setDefaultLookAndFeel (&DarkLookAndFeel::instance());
 
+       #if JUCE_ANDROID
+        // RECORD_AUDIO should be granted before Oboe opens an input stream,
+        // but startup must not depend on the permission callback: on some
+        // ROMs (HarmonyOS 4.2 reported) the dialog never appears and the
+        // callback never fires, which left a black screen that looked like
+        // a crash. Build the UI from whichever comes first -- the callback
+        // or a 2s fallback timer -- and reopen audio if permission arrives
+        // after the UI is already up.
+        auto startOnce = [this] (const char* why)
+        {
+            if (androidStarted)
+                return;
+            androidStarted = true;
+            PEDAL_LOG ("building engine+window (%s)", why);
+            try
+            {
+                engine = std::make_unique<AudioEngine>();
+                PEDAL_LOG ("AudioEngine constructed");
+                window = std::make_unique<PedalBoardWindow> (*engine);
+                PEDAL_LOG ("window constructed, startup complete");
+            }
+            catch (const std::exception& e)
+            {
+                PEDAL_LOGE ("startup exception: %s", e.what());
+            }
+            catch (...)
+            {
+                PEDAL_LOGE ("startup exception: unknown");
+            }
+        };
+
+        PEDAL_LOG ("checking RECORD_AUDIO permission");
+        if (juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
+        {
+            startOnce ("permission already granted");
+        }
+        else
+        {
+            PEDAL_LOG ("requesting RECORD_AUDIO permission");
+            juce::RuntimePermissions::request (
+                juce::RuntimePermissions::recordAudio,
+                [this, startOnce] (bool granted)
+                {
+                    PEDAL_LOG ("RECORD_AUDIO callback: granted=%d started=%d",
+                               (int) granted, (int) androidStarted);
+                    if (androidStarted)
+                    {
+                        if (granted && engine != nullptr)
+                            engine->restartAndroidAudio();
+                    }
+                    else
+                    {
+                        startOnce ("permission callback");
+                    }
+                });
+            juce::MessageManager::callAsync ([this, startOnce]
+            {
+                juce::Timer::callAfterDelay (2000, [startOnce]
+                {
+                    startOnce ("fallback timer, permission callback never fired");
+                });
+            });
+        }
+       #else
         engine = std::make_unique<AudioEngine>();
         window = std::make_unique<PedalBoardWindow> (*engine);
+       #endif
     }
 
     void shutdown() override
@@ -155,6 +241,7 @@ public:
 private:
     std::unique_ptr<PedalBoardWindow> window;
     std::unique_ptr<AudioEngine> engine;
+    bool androidStarted = false;
 };
 
 } // namespace pedal

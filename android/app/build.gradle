@@ -1,0 +1,74 @@
+// PedalBoard Android build. Hand-written equivalent of the Projucer Android
+// exporter output for JUCE 8.0.15 (AGP 8.13.2 / Gradle 8.13 / NDK 28.1).
+apply plugin: 'com.android.application'
+
+android {
+    compileSdk 35
+    ndkVersion = "28.1.13356709"
+    namespace = "com.sen.pedalboard"
+
+    externalNativeBuild {
+        cmake {
+            path("CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    defaultConfig {
+        applicationId("com.sen.pedalboard")
+        minSdkVersion(24)
+        targetSdkVersion(31) // HarmonyOS 4.2 is Android-12 based; target 35 behaviour changes are unneeded
+        versionCode(4)
+        versionName("1.1.0")
+
+        ndk {
+            // arm64 covers essentially every phone since ~2017; x86_64 is for
+            // emulators. Add "armeabi-v7a" here if a 32-bit device shows up.
+            abiFilters("arm64-v8a", "x86_64")
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments("-DANDROID_TOOLCHAIN=clang",
+                          "-DANDROID_PLATFORM=android-24",
+                          "-DANDROID_STL=c++_static",
+                          "-DANDROID_CPP_FEATURES=exceptions rtti",
+                          "-DANDROID_ARM_NEON=TRUE",
+                          "-DANDROID_WEAK_API_DEFS=ON",
+                          "-DCMAKE_CXX_STANDARD=17",
+                          "-DCMAKE_CXX_EXTENSIONS=OFF")
+                // DSP wants optimisation even in the debug APK; -O2 without
+                // fast-math keeps the Windows numerics intact.
+                cppFlags("-O2", "-fsigned-char")
+                cFlags("-O2", "-fsigned-char")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable(true)
+            jniDebuggable(true)
+        }
+        release {
+            debuggable(false)
+            jniDebuggable(false)
+            minifyEnabled(false)
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main.java.srcDirs += [
+            // JUCE's own Java: JuceApp/JuceActivity and the JNI bootstrap.
+            // Everything else JUCE needs on Android is embedded bytecode.
+            "../../../JUCE/modules/juce_core/native/javacore/init",
+            "../../../JUCE/modules/juce_core/native/javacore/app",
+            "../../../JUCE/modules/juce_gui_basics/native/javaopt/app"
+        ]
+    }
+}

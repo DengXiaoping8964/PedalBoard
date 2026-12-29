@@ -22,7 +22,9 @@
 #include "Effects/Pitch/PitchShifterEffect.h"
 #include "Effects/Special/CustomChainEffect.h"
 #include "Effects/Special/LooperEffect.h"
+#if ! JUCE_ANDROID
 #include "Effects/Special/PluginHostEffect.h"
+#endif
 #include "Effects/Special/RingModulatorEffect.h"
 #include "Effects/Special/SolidBodyEffect.h"
 #include "Effects/TimeSpace/CabinetEffect.h"

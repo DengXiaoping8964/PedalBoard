@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "Common/PedalLanguage.h"
+#include "Common/PedalLog.h"
 #include "Effects/Pitch/PitchShifterEffect.h"
 #include "Effects/TimeSpace/CabinetEffect.h"
 #include "VirtualDevice/VBCableRouter.h"
@@ -16,6 +17,7 @@ namespace pedal
 //==============================================================================
 AudioEngine::AudioEngine()
 {
+    PEDAL_LOG ("AudioEngine ctor entered");
     inputRing.reset (chainChannels, static_cast<int> (ringCapacityFor (inputRingBlocks)));
     virtualRing.reset (chainChannels, static_cast<int> (ringCapacityFor (virtualRingBlocks)));
 
@@ -31,7 +33,9 @@ AudioEngine::AudioEngine()
     dryDelayStorage.assign (static_cast<std::size_t> (chainChannels) * maxLatencyCompensation, 0.0f);
     dryDelayMask = maxLatencyCompensation - 1;
 
+    PEDAL_LOG ("AudioEngine: buffers done, constructing EffectFactory (all effects)");
     factory = std::make_unique<EffectFactory> (makeContext());
+    PEDAL_LOG ("AudioEngine: EffectFactory constructed");
 
     // Constructed in the body, not the init list: the router holds references to
     // two atomics that are declared after it, and by now all of them are built.
@@ -78,6 +82,12 @@ namespace
 //==============================================================================
 juce::String AudioEngine::setDirectMode (bool shouldEnable)
 {
+   #if JUCE_ANDROID
+    // Android always runs the duplex (direct) topology: a single Oboe device
+    // carries guitar in and monitor out, so there is no second mode to leave.
+    juce::ignoreUnused (shouldEnable);
+    return {};
+   #else
     if (shouldEnable == isDirectMode())
         return {};
 
@@ -186,6 +196,7 @@ juce::String AudioEngine::setDirectMode (bool shouldEnable)
     directCallbackRegistered = true;
 
     return {};
+   #endif
 }
 
 juce::String AudioEngine::openDirectDevice()
@@ -384,6 +395,12 @@ juce::String AudioEngine::initialise (const juce::String& preferredInputType,
     requestedSampleRate = preferredSampleRate;
     requestedBufferSize = preferredBufferSize;
 
+   #if JUCE_ANDROID
+    return initialiseAndroid (preferredInputType, preferredInputDevice,
+                              preferredOutputType, preferredOutputDevice,
+                              preferredSampleRate, preferredBufferSize);
+   #endif
+
     // Two managers, two threads, deliberately separate failures: a broken
     // microphone device must not stop the monitoring path and vice versa.
     //
@@ -512,7 +529,9 @@ juce::StringArray AudioEngine::listDeviceTypes (bool wantInputs, bool wantOutput
 {
     juce::StringArray result;
 
-    for (auto* type : inputManager.getAvailableDeviceTypes())
+    auto& manager = directManagerInitialised ? directManager : inputManager;
+
+    for (auto* type : manager.getAvailableDeviceTypes())
     {
         type->scanForDevices();
 
@@ -531,7 +550,9 @@ juce::StringArray AudioEngine::listDeviceTypes (bool wantInputs, bool wantOutput
 
 juce::StringArray AudioEngine::listDevicesOfType (const juce::String& typeName, bool wantInputs)
 {
-    for (auto* type : inputManager.getAvailableDeviceTypes())
+    auto& manager = directManagerInitialised ? directManager : inputManager;
+
+    for (auto* type : manager.getAvailableDeviceTypes())
     {
         if (type->getTypeName() != typeName)
             continue;
@@ -545,6 +566,13 @@ juce::StringArray AudioEngine::listDevicesOfType (const juce::String& typeName, 
 
 void AudioEngine::rescanDevices()
 {
+   #if JUCE_ANDROID
+    for (auto* type : directManager.getAvailableDeviceTypes())
+        type->scanForDevices();
+
+    return;
+   #endif
+
     for (auto* type : inputManager.getAvailableDeviceTypes())
         type->scanForDevices();
 
@@ -558,6 +586,10 @@ juce::String AudioEngine::setInputDevice (const juce::String& typeName, const ju
 {
     if (deviceName.isEmpty())
         return tr ("No input device selected.");
+
+   #if JUCE_ANDROID
+    return reopenAndroidDuplex (typeName, deviceName, outputDeviceName);
+   #endif
 
     /*  Direct mode owns the open devices and is built around the pair that was
         selected when it started. A device change is a normal-path operation; leave
@@ -637,6 +669,10 @@ juce::String AudioEngine::setOutputDevice (const juce::String& typeName, const j
 {
     if (deviceName.isEmpty())
         return tr ("No output device selected.");
+
+   #if JUCE_ANDROID
+    return reopenAndroidDuplex (typeName, inputDeviceName, deviceName);
+   #endif
 
     if (isDirectMode())
         if (auto error = setDirectMode (false); error.isNotEmpty())
@@ -1443,12 +1479,20 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputCha
 //==============================================================================
 juce::File AudioEngine::getSettingsDirectory()
 {
+   #if JUCE_ANDROID
+    auto directory = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                        .getChildFile ("PedalBoard");
+
+    directory.createDirectory();
+    return directory;
+   #else
     auto directory = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
                         .getParentDirectory()
                         .getChildFile ("PedalBoardData");
 
     directory.createDirectory();
     return directory;
+   #endif
 }
 
 juce::File AudioEngine::getSettingsFile()
@@ -1591,6 +1635,7 @@ void AudioEngine::saveSettings()
         the plugin here, on the message thread, is also what captures changes the
         user made in its native editor: the editor writes into the plugin, and the
         state file is the only place those values are persisted. */
+#if ! JUCE_ANDROID
     if (auto* host = dynamic_cast<PluginHostEffect*> (factory->get (pedal::pluginHost)))
     {
         if (auto path = host->getPluginPath(); path.isNotEmpty())
@@ -1599,6 +1644,7 @@ void AudioEngine::saveSettings()
             lines.add ("pluginPath=" + path);
         }
     }
+#endif
 
     getSettingsFile().replaceWithText (lines.joinIntoString ("\n"));
 }
@@ -1627,8 +1673,10 @@ juce::String AudioEngine::applyAndStart (const Settings& settings)
     if (auto* cabinet = dynamic_cast<CabinetEffect*> (factory->get (pedal::cabinet)))
         cabinet->onSettingsChanged = [this] { saveSettings(); };
 
+#if ! JUCE_ANDROID
     if (auto* host = dynamic_cast<PluginHostEffect*> (factory->get (pedal::pluginHost)))
         host->onSettingsChanged = [this] { saveSettings(); };
+#endif
 
     setVirtualOutputEnabled (settings.virtualEnabled);
 
@@ -1786,8 +1834,10 @@ juce::String AudioEngine::applySettings (const Settings& settings)
         leaves the reason on the card instead of silently dropping the plugin. */
     if (settings.pluginPath.isNotEmpty())
     {
+#if ! JUCE_ANDROID
         if (auto* host = dynamic_cast<PluginHostEffect*> (factory->get (pedal::pluginHost)))
             host->restorePlugin (juce::File (settings.pluginPath), host->getStateFile());
+#endif
     }
 
     if (settings.midiDevice.isNotEmpty())
@@ -1803,6 +1853,187 @@ juce::String AudioEngine::applySettings (const Settings& settings)
         return setDirectMode (true);
 
     return {};
+}
+
+
+//==============================================================================
+// Android duplex path. One AudioDeviceManager (directManager) opens a single
+// Oboe device with separate input/output endpoints; the callback is the same
+// direct-mode callback Windows uses, so the chain, latency compensation and
+// meters behave identically. There is no virtual cable and no second manager.
+juce::String AudioEngine::reopenAndroidDuplex (const juce::String& typeName,
+                                               const juce::String& inputName,
+                                               const juce::String& outputName)
+{
+    if (! directManagerInitialised)
+    {
+        const auto error = directManager.initialise (chainChannels, chainChannels, nullptr, false);
+        directManagerInitialised = true;
+
+        if (error.isNotEmpty() && directManager.getAvailableDeviceTypes().isEmpty())
+            return trf ("Android audio system: %1", error);
+    }
+
+    const auto previousInput = inputDeviceName;
+    const auto previousOutput = outputDeviceName;
+    const auto previousType = directManager.getCurrentAudioDeviceType();
+
+    if (typeName.isNotEmpty() && typeName != directManager.getCurrentAudioDeviceType())
+        directManager.setCurrentAudioDeviceType (typeName, true);
+
+    auto setup = directManager.getAudioDeviceSetup();
+    setup.inputDeviceName = inputName;
+    setup.outputDeviceName = outputName;
+    setup.useDefaultInputChannels = true;
+    setup.useDefaultOutputChannels = true;
+
+    if (auto error = directManager.setAudioDeviceSetup (setup, true); error.isNotEmpty())
+    {
+        // Put the previous pair back rather than leaving a silent chain.
+        if (previousType.isNotEmpty())
+            directManager.setCurrentAudioDeviceType (previousType, true);
+
+        auto restore = directManager.getAudioDeviceSetup();
+        restore.inputDeviceName = previousInput;
+        restore.outputDeviceName = previousOutput;
+        restore.useDefaultInputChannels = true;
+        restore.useDefaultOutputChannels = true;
+        directManager.setAudioDeviceSetup (restore, true);
+
+        return error;
+    }
+
+    if (auto* device = directManager.getCurrentAudioDevice())
+    {
+        const auto applied = directManager.getAudioDeviceSetup();
+        inputTypeName = outputTypeName = device->getTypeName();
+        inputDeviceName = applied.inputDeviceName.isNotEmpty() ? applied.inputDeviceName
+                                                               : device->getName();
+        outputDeviceName = applied.outputDeviceName.isNotEmpty() ? applied.outputDeviceName
+                                                                 : device->getName();
+        directTypeName = device->getTypeName();
+        directOutputName = device->getName();
+    }
+
+    return {};
+}
+
+juce::String AudioEngine::restartAndroidAudio()
+{
+   #if JUCE_ANDROID
+    PEDAL_LOG ("restartAndroidAudio");
+    if (directCallbackRegistered)
+    {
+        directManager.removeAudioCallback (this);
+        directCallbackRegistered = false;
+    }
+    directManager.closeAudioDevice();
+    directManagerInitialised = false;
+    return initialiseAndroid (inputTypeName, inputDeviceName,
+                              outputTypeName, outputDeviceName,
+                              requestedSampleRate, requestedBufferSize);
+   #else
+    return {};
+   #endif
+}
+
+juce::String AudioEngine::initialiseAndroid (const juce::String& preferredInputType,
+                                             const juce::String& preferredInputDevice,
+                                             const juce::String& preferredOutputType,
+                                             const juce::String& preferredOutputDevice,
+                                             double preferredSampleRate,
+                                             int preferredBufferSize)
+{
+    juce::ignoreUnused (preferredOutputType);
+    juce::String problems;
+
+    PEDAL_LOG ("initialiseAndroid entered");
+    if (! directManagerInitialised)
+    {
+        // Opens the system default duplex device (USB interface when one is
+        // plugged in, otherwise the built-in mic/speaker pair).
+        if (auto error = directManager.initialise (chainChannels, chainChannels, nullptr, false);
+            error.isNotEmpty())
+            problems << trf ("Android audio system: %1", error) << "\n";
+
+        directManagerInitialised = true;
+        PEDAL_LOG ("directManager.initialise done, device=%p",
+                   (void*) directManager.getCurrentAudioDevice());
+    }
+
+    // Restore the remembered pair only when both endpoints still exist in the
+    // same device type; a settings file carried over from Windows simply
+    // falls back to the default device instead of failing to start.
+    bool restoredPair = false;
+
+    if (preferredInputDevice.isNotEmpty() && preferredOutputDevice.isNotEmpty())
+    {
+        for (auto* type : directManager.getAvailableDeviceTypes())
+        {
+            if (type == nullptr)
+                continue;
+
+            type->scanForDevices();
+
+            if (type->getDeviceNames (true).contains (preferredInputDevice)
+                && type->getDeviceNames (false).contains (preferredOutputDevice))
+            {
+                restoredPair = reopenAndroidDuplex (preferredInputType.isNotEmpty()
+                                                        ? preferredInputType
+                                                        : type->getTypeName(),
+                                                    preferredInputDevice,
+                                                    preferredOutputDevice).isEmpty();
+                break;
+            }
+        }
+    }
+
+    if (! restoredPair)
+    {
+        if (auto* device = directManager.getCurrentAudioDevice())
+        {
+            const auto applied = directManager.getAudioDeviceSetup();
+            inputTypeName = outputTypeName = device->getTypeName();
+            inputDeviceName = applied.inputDeviceName.isNotEmpty() ? applied.inputDeviceName
+                                                                   : device->getName();
+            outputDeviceName = applied.outputDeviceName.isNotEmpty() ? applied.outputDeviceName
+                                                                     : device->getName();
+            directTypeName = device->getTypeName();
+            directOutputName = device->getName();
+        }
+        else
+        {
+            problems << tr ("No Android audio device could be opened. "
+                            "Check the microphone permission and any USB audio interface.") << "\n";
+        }
+    }
+
+    if (activeChain.empty() && ! startFromStoredChain)
+        for (auto type : EffectFactory::defaultChain())
+            addEffect (type);
+
+    publishChain();
+
+    // directActive first: audioDeviceAboutToStart() reads it to publish the
+    // input sample rate, and the callback must take the direct path.
+    directActive.store (true, std::memory_order_release);
+
+    if (! directCallbackRegistered)
+    {
+        directManager.addAudioCallback (this);
+        directCallbackRegistered = true;
+        PEDAL_LOG ("audio callback registered");
+    }
+
+    if (preferredSampleRate > 0)
+        if (auto error = setSampleRate (preferredSampleRate); error.isNotEmpty())
+            problems << trf ("Sample rate: %1", error) << "\n";
+
+    if (preferredBufferSize > 0)
+        if (auto error = setBufferSize (preferredBufferSize); error.isNotEmpty())
+            problems << trf ("Buffer size: %1", error) << "\n";
+
+    return problems;
 }
 
 } // namespace pedal
